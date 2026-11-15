@@ -126,26 +126,26 @@ FD_EXPORT void fd_plugin_on_progress(const char* url, double percent);
 #endif /* FD_PLUGIN_API_H */
 """
 
-PLUGIN_DIR = data_file('plugins')
+PLUGIN_DIR = data_file("plugins")
 API_VERSION = 1
 
 # 钩子签名：名称 -> (参数类型列表, 返回类型)
 _HOOKS = {
-    'on_load': ([], ctypes.c_int),
-    'on_unload': ([], None),
-    'on_url': ([ctypes.c_char_p, ctypes.c_int], ctypes.c_int),
-    'on_headers': ([ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int], ctypes.c_int),
-    'on_task_start': ([ctypes.c_char_p, ctypes.c_char_p], None),
-    'on_task_done': ([ctypes.c_char_p, ctypes.c_longlong, ctypes.c_char_p], None),
-    'on_error': ([ctypes.c_char_p, ctypes.c_char_p], None),
-    'on_progress': ([ctypes.c_char_p, ctypes.c_double], None),
+    "on_load": ([], ctypes.c_int),
+    "on_unload": ([], None),
+    "on_url": ([ctypes.c_char_p, ctypes.c_int], ctypes.c_int),
+    "on_headers": ([ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int], ctypes.c_int),
+    "on_task_start": ([ctypes.c_char_p, ctypes.c_char_p], None),
+    "on_task_done": ([ctypes.c_char_p, ctypes.c_longlong, ctypes.c_char_p], None),
+    "on_error": ([ctypes.c_char_p, ctypes.c_char_p], None),
+    "on_progress": ([ctypes.c_char_p, ctypes.c_double], None),
 }
 
 _META = {
-    'name': ctypes.c_char_p,
-    'version': ctypes.c_char_p,
-    'description': ctypes.c_char_p,
-    'author': ctypes.c_char_p,
+    "name": ctypes.c_char_p,
+    "version": ctypes.c_char_p,
+    "description": ctypes.c_char_p,
+    "author": ctypes.c_char_p,
 }
 
 
@@ -166,7 +166,7 @@ def write_plugin_docs(force=False):
     用户打开插件目录就能看到怎么用、怎么自己写，不用去翻仓库。
     返回 (说明文件路径, 头文件路径)。
     """
-    directory = PLUGIN_DIR      # 不要调用 plugin_dir()：它会回头调用本函数
+    directory = PLUGIN_DIR  # 不要调用 plugin_dir()：它会回头调用本函数
     try:
         os.makedirs(directory, exist_ok=True)
     except OSError:
@@ -180,8 +180,9 @@ def write_plugin_docs(force=False):
             readme = None
     header = os.path.join(directory, "plugin_api.h")
     if not os.path.exists(header):
-        source = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                              "plugins", "plugin_api.h")
+        source = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "plugins", "plugin_api.h"
+        )
         try:
             if os.path.exists(source):
                 shutil.copy2(source, header)
@@ -192,10 +193,11 @@ def write_plugin_docs(force=False):
             header = None
     return readme, header
 
+
 def sha256_file(path, chunk=1 << 20):
     h = hashlib.sha256()
-    with open(path, 'rb') as f:
-        for block in iter(lambda: f.read(chunk), b''):
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(chunk), b""):
             h.update(block)
     return h.hexdigest()
 
@@ -207,11 +209,11 @@ class Plugin:
         self.path = path
         self.filename = os.path.basename(path)
         self.name = self.filename
-        self.version = ''
-        self.description = ''
-        self.author = ''
+        self.version = ""
+        self.description = ""
+        self.author = ""
         self.enabled = True
-        self.error = ''
+        self.error = ""
         self._lib = None
         self._hooks = {}
 
@@ -221,48 +223,50 @@ class Plugin:
         try:
             self._lib = ctypes.CDLL(self.path)
         except OSError as e:
-            self.error = f'无法加载 DLL: {e}'
+            self.error = f"无法加载 DLL: {e}"
             self._release()
             return False
         try:
             version_fn = self._lib.fd_plugin_api_version
             version_fn.restype = ctypes.c_int
             if version_fn() != API_VERSION:
-                self.error = f'接口版本不匹配（插件 {version_fn()}，宿主 {API_VERSION}）'
+                self.error = (
+                    f"接口版本不匹配（插件 {version_fn()}，宿主 {API_VERSION}）"
+                )
                 self._release()
                 return False
         except AttributeError:
-            self.error = '不是有效的插件（缺少 fd_plugin_api_version）'
+            self.error = "不是有效的插件（缺少 fd_plugin_api_version）"
             self._release()
             return False
 
         for key, rtype in _META.items():
             try:
-                fn = getattr(self._lib, f'fd_plugin_{key}')
+                fn = getattr(self._lib, f"fd_plugin_{key}")
                 fn.restype = rtype
                 value = fn()
                 if value:
-                    setattr(self, key, value.decode('utf-8', 'replace'))
+                    setattr(self, key, value.decode("utf-8", "replace"))
             except (AttributeError, UnicodeDecodeError):
                 pass
 
         for hook, (argtypes, restype) in _HOOKS.items():
             try:
-                fn = getattr(self._lib, f'fd_plugin_{hook}')
+                fn = getattr(self._lib, f"fd_plugin_{hook}")
             except AttributeError:
                 continue
             fn.argtypes = argtypes
             fn.restype = restype
             self._hooks[hook] = fn
 
-        if 'on_load' in self._hooks:
+        if "on_load" in self._hooks:
             try:
-                if self._hooks['on_load']() != 0:
-                    self.error = '插件自检未通过（on_load 返回非 0）'
+                if self._hooks["on_load"]() != 0:
+                    self.error = "插件自检未通过（on_load 返回非 0）"
                     self._release()
                     return False
-            except Exception as e:                          # noqa: BLE001
-                self.error = f'on_load 异常: {e}'
+            except Exception as e:  # noqa: BLE001
+                self.error = f"on_load 异常: {e}"
                 self._release()
                 return False
         return True
@@ -274,10 +278,10 @@ class Plugin:
         self._lib = None
 
     def unload(self):
-        if 'on_unload' in self._hooks:
+        if "on_unload" in self._hooks:
             try:
-                self._hooks['on_unload']()
-            except Exception:                               # noqa: BLE001
+                self._hooks["on_unload"]()
+            except Exception:  # noqa: BLE001
                 pass
         self._release()
 
@@ -288,40 +292,42 @@ class Plugin:
 
     def on_url(self, url):
         """返回 (url, 结果)；结果 0=未改 1=已改 负数=拒绝"""
-        fn = self._hooks.get('on_url')
+        fn = self._hooks.get("on_url")
         if fn is None or not self.enabled:
             return url, 0
-        buf = ctypes.create_string_buffer(url.encode('utf-8'), max(len(url.encode('utf-8')) + 1, 4096))
+        buf = ctypes.create_string_buffer(
+            url.encode("utf-8"), max(len(url.encode("utf-8")) + 1, 4096)
+        )
         try:
             result = fn(buf, len(buf))
-        except Exception as e:                              # noqa: BLE001
-            self.error = f'on_url 异常: {e}'
+        except Exception as e:  # noqa: BLE001
+            self.error = f"on_url 异常: {e}"
             return url, 0
         if result and result > 0:
             try:
-                return buf.value.decode('utf-8', 'replace'), result
-            except Exception:                               # noqa: BLE001
+                return buf.value.decode("utf-8", "replace"), result
+            except Exception:  # noqa: BLE001
                 return url, 0
         return url, result
 
     def on_headers(self, url):
         """返回该插件追加的请求头字典"""
-        fn = self._hooks.get('on_headers')
+        fn = self._hooks.get("on_headers")
         if fn is None or not self.enabled:
             return {}
         buf = ctypes.create_string_buffer(8192)
         try:
-            written = fn(url.encode('utf-8'), buf, len(buf))
-        except Exception as e:                              # noqa: BLE001
-            self.error = f'on_headers 异常: {e}'
+            written = fn(url.encode("utf-8"), buf, len(buf))
+        except Exception as e:  # noqa: BLE001
+            self.error = f"on_headers 异常: {e}"
             return {}
         if not written:
             return {}
-        text = buf.value.decode('utf-8', 'replace')
+        text = buf.value.decode("utf-8", "replace")
         headers = {}
         for line in text.splitlines():
-            if ':' in line:
-                k, v = line.split(':', 1)
+            if ":" in line:
+                k, v = line.split(":", 1)
                 k = k.strip()
                 if k:
                     headers[k] = v.strip()
@@ -332,10 +338,10 @@ class Plugin:
         if fn is None or not self.enabled:
             return
         try:
-            prepared = [a.encode('utf-8') if isinstance(a, str) else a for a in args]
+            prepared = [a.encode("utf-8") if isinstance(a, str) else a for a in args]
             fn(*prepared)
-        except Exception as e:                              # noqa: BLE001
-            self.error = f'{hook} 异常: {e}'
+        except Exception as e:  # noqa: BLE001
+            self.error = f"{hook} 异常: {e}"
 
 
 class PluginHost:
@@ -351,10 +357,10 @@ class PluginHost:
         found = []
         try:
             for name in sorted(os.listdir(directory)):
-                if name.lower().endswith('.dll'):
+                if name.lower().endswith(".dll"):
                     found.append(os.path.join(directory, name))
         except OSError as e:
-            self._errors.append(f'读取插件目录失败: {e}')
+            self._errors.append(f"读取插件目录失败: {e}")
         return found
 
     def load_all(self):
@@ -366,8 +372,8 @@ class PluginHost:
             if plugin.load():
                 self.plugins.append(plugin)
             else:
-                self._errors.append(f'{plugin.filename}: {plugin.error}')
-                self.plugins.append(plugin)     # 保留在列表里，界面上能看到失败原因
+                self._errors.append(f"{plugin.filename}: {plugin.error}")
+                self.plugins.append(plugin)  # 保留在列表里，界面上能看到失败原因
         return self.plugins
 
     def unload_all(self):
@@ -381,19 +387,19 @@ class PluginHost:
         """依次让插件改写链接；返回 (最终URL, 拒绝原因)"""
         current = url
         for plugin in self.plugins:
-            if not plugin.has('on_url'):
+            if not plugin.has("on_url"):
                 continue
             new_url, result = plugin.on_url(current)
             if result < 0:
-                return current, f'{plugin.name} 拒绝了该链接'
+                return current, f"{plugin.name} 拒绝了该链接"
             if result > 0 and new_url:
                 current = new_url
-        return current, ''
+        return current, ""
 
     def collect_headers(self, url):
         headers = {}
         for plugin in self.plugins:
-            if plugin.has('on_headers'):
+            if plugin.has("on_headers"):
                 headers.update(plugin.on_headers(url))
         return headers
 
@@ -420,16 +426,17 @@ def host():
 
 def install_dll(src_path, overwrite=False):
     """把 DLL 复制进插件目录。返回 (目标路径, 错误信息)"""
-    if not src_path.lower().endswith('.dll'):
-        return None, '只支持 .dll 插件'
+    if not src_path.lower().endswith(".dll"):
+        return None, "只支持 .dll 插件"
     if not os.path.isfile(src_path):
-        return None, '文件不存在'
+        return None, "文件不存在"
     dest = os.path.join(plugin_dir(), os.path.basename(src_path))
     if os.path.exists(dest) and not overwrite:
-        return None, '同名插件已存在'
+        return None, "同名插件已存在"
     try:
         import shutil
+
         shutil.copy2(src_path, dest)
-        return dest, ''
+        return dest, ""
     except OSError as e:
-        return None, f'复制失败: {e}'
+        return None, f"复制失败: {e}"

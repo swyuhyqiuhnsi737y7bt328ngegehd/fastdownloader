@@ -21,19 +21,21 @@ import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
-APP_DIR_NAME = 'FastDownloader'
+APP_DIR_NAME = "FastDownloader"
 
 
 def is_packaged():
     """是否运行在打包产物里（Nuitka onefile/standalone、PyInstaller 等）"""
-    if globals().get('__compiled__') is not None:
-        return True                      # Nuitka：每个被编译的模块都会注入
-    if getattr(sys, 'frozen', False):
-        return True                      # PyInstaller / cx_Freeze
-    if getattr(sys, '_MEIPASS', None):
-        return True                      # PyInstaller onefile
-    if os.environ.get('NUITKA_ONEFILE_BINARY') or os.environ.get('NUITKA_ONEFILE_PARENT'):
-        return True                      # Nuitka onefile 引导进程设置的标记
+    if globals().get("__compiled__") is not None:
+        return True  # Nuitka：每个被编译的模块都会注入
+    if getattr(sys, "frozen", False):
+        return True  # PyInstaller / cx_Freeze
+    if getattr(sys, "_MEIPASS", None):
+        return True  # PyInstaller onefile
+    if os.environ.get("NUITKA_ONEFILE_BINARY") or os.environ.get(
+        "NUITKA_ONEFILE_PARENT"
+    ):
+        return True  # Nuitka onefile 引导进程设置的标记
     return False
 
 
@@ -43,17 +45,21 @@ def _user_data_base():
     受限环境里 LOCALAPPDATA/APPDATA 可能为空（实测某些 shell、任务计划程序里就是），
     这时不能就此放弃——退回临时解压目录等于每次退出都丢数据。
     """
-    base = os.environ.get('LOCALAPPDATA') or os.environ.get('APPDATA')
+    base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
     if base:
         return base
-    if os.name == 'nt':
+    if os.name == "nt":
         try:
             import ctypes
+
             buf = ctypes.create_unicode_buffer(260)
             shell32 = ctypes.windll.shell32
             # CSIDL_LOCAL_APPDATA = 0x1c，CSIDL_APPDATA = 0x1a
-            for csidl in (0x001c, 0x001a):
-                if shell32.SHGetFolderPathW(None, csidl, None, 0, buf) == 0 and buf.value:
+            for csidl in (0x001C, 0x001A):
+                if (
+                    shell32.SHGetFolderPathW(None, csidl, None, 0, buf) == 0
+                    and buf.value
+                ):
                     return buf.value
         except Exception:
             pass
@@ -72,8 +78,8 @@ def get_data_dir():
                 pass
         # 极端受限环境（连用户目录都取不到）：宁可落在 exe 旁边，
         # 也绝不能用 __file__ 目录 —— 那是 onefile 的临时解压目录，退出就被删。
-        argv0 = sys.argv[0] if sys.argv else ''
-        exe_dir = os.path.dirname(os.path.abspath(argv0)) if argv0 else ''
+        argv0 = sys.argv[0] if sys.argv else ""
+        exe_dir = os.path.dirname(os.path.abspath(argv0)) if argv0 else ""
         if exe_dir and os.path.isdir(exe_dir):
             return exe_dir
     return _HERE
