@@ -173,5 +173,229 @@ class CliRunTest(unittest.TestCase):
             self.assertTrue(err.strip())
 
 
+class CliTorrentInputTest(unittest.TestCase):
+    """种子/磁力输入识别与 BT 引擎缺失时的行为（不依赖 fastbt.dll）。"""
+
+    def test_torrent_input_detection(self):
+        self.assertTrue(cli._is_torrent_input("magnet:?xt=urn:btih:" + "0" * 40))
+        self.assertTrue(cli._is_torrent_input("movie.torrent"))
+        self.assertTrue(cli._is_torrent_input("D:\\dl\\movie.TORRENT"))
+        # http 链接即使以 .torrent 结尾，也还是普通 HTTP 下载
+        self.assertFalse(cli._is_torrent_input("http://example.com/a.torrent"))
+        self.assertFalse(cli._is_torrent_input("https://example.com/a.zip"))
+
+    def test_parser_accepts_torrent_option(self):
+        args = cli.build_parser().parse_args(["--torrent", "a.torrent"])
+        self.assertEqual(args.torrent, ["a.torrent"])
+
+    def test_missing_torrent_file_is_usage_error(self):
+        tmp = tempfile.mkdtemp(prefix="fd_cli_tor_")
+        try:
+            missing = os.path.join(tmp, "missing.torrent")
+            with contextlib.redirect_stdout(io.StringIO()):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as ctx:
+                        cli.main(["--torrent", missing])
+            self.assertEqual(ctx.exception.code, cli.EXIT_USAGE)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_torrent_without_engine_fails_cleanly(self):
+        try:
+            import torrent_engine
+
+            if torrent_engine.is_available():
+                self.skipTest("fastbt.dll 已构建，跳过引擎缺失路径")
+
+            tmp = tempfile.mkdtemp(prefix="fd_cli_tor_")
+            try:
+                path = os.path.join(tmp, "a.torrent")
+                with open(path, "wb") as f:
+                    f.write(b"d4:infod4:name1:ae")
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = cli.main([path, "-o", tmp, "--no-progress"])
+                self.assertEqual(code, cli.EXIT_FAILED)
+                self.assertIn("BT 引擎不可用", err.getvalue())
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
+        except ImportError:
+            self.skipTest("torrent_engine 模块不可用")
+
+
+class CliTorrentE2ETest(unittest.TestCase):
+    """CLI 端到端：真实 fastbt.dll + 本地假 tracker/seeder（完全离线）。"""
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import torrent_engine
+        except Exception as exc:  # pragma: no cover - 依赖构建顺序
+            raise unittest.SkipTest("torrent_engine 不可用: %r" % (exc,))
+        if not torrent_engine.is_available():
+            raise unittest.SkipTest("fastbt.dll 未构建")
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='fd_cli_bt_')
+        self._orig_settings = settings_mod.SETTINGS_FILE
+        settings_mod.SETTINGS_FILE = os.path.join(self.tmp, 'settings.json')
+
+    def tearDown(self):
+        settings_mod.SETTINGS_FILE = self._orig_settings
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _run_cli(self, args, timeout=180):
+        import subprocess
+
+        env = dict(os.environ)
+        env.pop('FASTBT_DLL', None)  # 用默认的 bt/dist/fastbt.dll
+        env['PYTHONIOENCODING'] = 'utf-8'
+        # 别把续传状态写进仓库根目录
+        env['FASTBT_STATE_DIR'] = os.path.join(self.tmp, 'engine_state')
+        return subprocess.run(
+            [sys.executable, 'cli.py', *args],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            timeout=timeout,
+            env=env,
+        )
+
+    def _assert_completed(self, proc, out_dir, spec):
+        self.assertEqual(
+            proc.returncode,
+            0,
+            (proc.stdout or '')[-500:] + ' | ' + (proc.stderr or '')[-900:],
+        )
+        payload = json.loads(proc.stdout)
+        self.assertTrue(payload['ok'], payload)
+        entry = payload['results'][0]
+        self.assertEqual(entry['status'], 'completed', entry)
+        path = os.path.join(out_dir, spec.name)
+        self.assertTrue(os.path.isfile(path), '缺少输出文件 %r' % (path,))
+        digest = hashlib.sha256()
+        with open(path, 'rb') as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b''):
+                digest.update(chunk)
+        self.assertEqual(
+            digest.hexdigest(), hashlib.sha256(spec.files[0][1]).hexdigest()
+        )
+
+    def test_cli_downloads_torrent_file(self):
+        import bt_harness as harness
+
+        payload = bytes(bytearray((i * 7 + 3) & 0xFF for i in range(256 * 1024)))
+        with harness.FakeTracker() as tracker:
+            spec = harness.make_torrent_spec(
+                payload,
+                piece_length=32 * 1024,
+                name='cli_torrent.bin',
+                announce_url=tracker.announce_url,
+            )
+            with harness.FakeSeeder(spec=spec) as seeder:
+                tracker.set_peers([seeder.address])
+                torrent_path = harness.write_torrent(
+                    spec, os.path.join(self.tmp, 't.torrent')
+                )
+                out_dir = os.path.join(self.tmp, 'dl_torrent')
+                proc = self._run_cli([torrent_path, '-o', out_dir, '--json'])
+        self._assert_completed(proc, out_dir, spec)
+
+    def test_cli_downloads_magnet(self):
+        import bt_harness as harness
+
+        payload = bytes(bytearray((i * 11 + 5) & 0xFF for i in range(256 * 1024)))
+        with harness.FakeTracker() as tracker:
+            spec = harness.make_torrent_spec(
+                payload,
+                piece_length=32 * 1024,
+                name='cli_magnet.bin',
+                announce_url=tracker.announce_url,
+            )
+            with harness.FakeSeeder(spec=spec) as seeder:
+                tracker.set_peers([seeder.address])
+                magnet = harness.make_magnet(
+                    spec.info_hash_hex, tracker.announce_url, name=spec.name
+                )
+                out_dir = os.path.join(self.tmp, 'dl_magnet')
+                proc = self._run_cli([magnet, '-o', out_dir, '--json'])
+        self._assert_completed(proc, out_dir, spec)
+
+
+class CliEncodingTest(unittest.TestCase):
+    """回归：输出被重定向到 GBK/ASCII 编码时，不能因 ✔ 等符号崩溃。
+
+    中文 Windows 上 `python cli.py ... > log.txt` 或管道捕获输出时，
+    Python 的 stdout 编码是 GBK；此时打印 ✔ ✘ 会抛 UnicodeEncodeError，
+    表现为"文件其实下载成功了，程序却报错退出、日志为空"。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='fd_cli_enc_')
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _run(self, args, encoding):
+        import subprocess
+
+        env = dict(os.environ)
+        env.pop('PYTHONIOENCODING', None)
+        env['PYTHONIOENCODING'] = encoding
+        return subprocess.run(
+            [sys.executable, 'cli.py', *args],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            encoding=encoding,
+            errors='replace',
+            timeout=180,
+            env=env,
+        )
+
+    def test_human_output_survives_gbk_locale(self):
+        with FaultServer(size=128 * 1024) as srv:
+            target = os.path.join(self.tmp, 'gbk.bin')
+            proc = self._run([srv.url('/file'), '-o', target, '--hash'], 'gbk')
+            self.assertEqual(proc.returncode, cli.EXIT_OK, proc.stderr[-600:])
+            self.assertTrue(os.path.exists(target))
+            self.assertNotIn('UnicodeEncodeError', proc.stderr)
+            self.assertNotIn('Traceback', proc.stderr)
+            # ✔ 降级为 [OK]，而不是崩溃
+            self.assertIn('[OK]', proc.stdout)
+
+    def test_error_output_survives_gbk_locale(self):
+        with FaultServer(size=64 * 1024) as srv:
+            proc = self._run(
+                [
+                    srv.url('/404'),
+                    '-o',
+                    os.path.join(self.tmp, 'x.bin'),
+                    '--no-progress',
+                    '--retries',
+                    '0',
+                ],
+                'gbk',
+            )
+            self.assertEqual(proc.returncode, cli.EXIT_FAILED)
+            self.assertNotIn('UnicodeEncodeError', proc.stderr)
+            self.assertNotIn('Traceback', proc.stderr)
+            self.assertIn('[FAIL]', proc.stderr)
+
+    def test_json_stays_valid_when_locale_cannot_encode_cjk(self):
+        with FaultServer(size=64 * 1024) as srv:
+            target = os.path.join(self.tmp, '中文-文件.bin')
+            proc = self._run(
+                [srv.url('/file'), '-o', target, '--json', '--no-progress'],
+                'ascii',
+            )
+            self.assertEqual(proc.returncode, cli.EXIT_OK, proc.stderr[-600:])
+            # 非 ASCII 路径退回 \uXXXX 转义后，输出仍必须是合法 JSON
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload['results'][0]['status'], 'completed')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

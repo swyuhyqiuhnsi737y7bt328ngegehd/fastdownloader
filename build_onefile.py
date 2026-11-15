@@ -35,9 +35,16 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_env import (available_memory_mb, check_compiler_cache,  # noqa: E402
-                       check_output_available, ensure_compiler_archive,
-                       ensure_temp_space, memory_aware_jobs)
+from build_env import (
+    available_memory_mb,
+    check_compiler_cache,  # noqa: E402
+    check_output_available,
+    ensure_compiler_archive,
+    ensure_temp_space,
+    ensure_fastbt_dll,
+    memory_aware_jobs,
+    ship_fastbt_dll,
+)
 
 if sys.platform == "win32":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -57,9 +64,9 @@ PYTHON = sys.executable
 
 # 需要强制包含的包（动态加载/Nuitka 可能检测不到的）
 FORCE_INCLUDE_PACKAGES = [
-    "curl_cffi",          # 内部用 ctypes 加载 .dll，Nuitka 可能漏
-    "Crypto",             # pycryptodome 的 Python 包名
-    "playwright",         # 顶层 import 已静态可见，这里保险起见再显式包含
+    "curl_cffi",  # 内部用 ctypes 加载 .dll，Nuitka 可能漏
+    "Crypto",  # pycryptodome 的 Python 包名
+    "playwright",  # 顶层 import 已静态可见，这里保险起见再显式包含
 ]
 
 # 需要随包分发数据文件的包（playwright 的 driver 二进制必须带上，否则浏览器降级不可用）
@@ -69,7 +76,7 @@ PACKAGE_DATA = [
 
 # 需要插件处理的框架
 ENABLE_PLUGINS = [
-    "pyqt5",              # Qt 二进制、平台插件、sip 模块
+    "pyqt5",  # Qt 二进制、平台插件、sip 模块
 ]
 
 # ─── 排除列表（减小体积）─────────────────────────────────
@@ -89,16 +96,29 @@ STD_EXCLUDE_MODES = [
 # 注意：Nuitka 4.x 不接受 --noinclude-custom-mode=包名:nofollow（会 FATAL），
 # 必须用 --nofollow-import-to=包名。
 STD_EXCLUDE_CUSTOM = [
-    "customtkinter", "pydantic", "gevent", "matplotlib", "scipy",
-    "pandas", "PIL", "cv2", "torch", "tensorflow", "sklearn",
-    "transformers", "nltk", "sqlalchemy", "jinja2",
+    "customtkinter",
+    "pydantic",
+    "gevent",
+    "matplotlib",
+    "scipy",
+    "pandas",
+    "PIL",
+    "cv2",
+    "torch",
+    "tensorflow",
+    "sklearn",
+    "transformers",
+    "nltk",
+    "sqlalchemy",
+    "jinja2",
 ]
 
 # 极限模式额外排除（仅 --tiny 使用）。
 # 只排除项目确实未引用的包：排除 pywintypes 会弄坏 Cookie 解密（win32crypt 依赖），
 # 排除 asyncio 会弄坏 Playwright 降级（playwright.sync_api 依赖），因此绝不能排除。
 TINY_EXCLUDE_CUSTOM = [
-    "multiprocessing", "tkinter",
+    "multiprocessing",
+    "tkinter",
 ]
 
 # UPX 选项（仅 --standalone-upx 模式，需安装 UPX）
@@ -106,6 +126,7 @@ UPX_COMPRESSION_LEVEL = "--best"  # --best / -9 / -8 / ...
 
 
 # ─── 核心函数 ───────────────────────────────────────────
+
 
 def run(cmd, label=""):
     """执行命令，实时打印关键输出"""
@@ -119,9 +140,14 @@ def run(cmd, label=""):
 
     try:
         proc = subprocess.Popen(
-            cmd, shell=True, cwd=str(ROOT),
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, encoding="utf-8", errors="replace",
+            cmd,
+            shell=True,
+            cwd=str(ROOT),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
             bufsize=1,
         )
     except OSError as e:
@@ -134,11 +160,21 @@ def run(cmd, label=""):
         line = line.rstrip()
         output_lines.append(line)
         # 只打印关键行，减少噪音
-        if any(kw in line for kw in (
-            "Successfully", "Error", "FATAL", "Working on",
-            "Compiling", "Linking", "Onefile payload",
-            "UPX", "compressed", "Nuitka",
-        )):
+        if any(
+            kw in line
+            for kw in (
+                "Successfully",
+                "Error",
+                "FATAL",
+                "Working on",
+                "Compiling",
+                "Linking",
+                "Onefile payload",
+                "UPX",
+                "compressed",
+                "Nuitka",
+            )
+        ):
             print(f"    {line}")
 
     proc.wait()
@@ -165,12 +201,12 @@ def _upx_warning():
     print("  [NOTE] UPX 加壳会提高杀软误报率（恶意软件常用 UPX，未签名程序尤其明显）")
     print("         体积收益有限；如需分发，建议改用代码签名而不是加壳。")
 
+
 def check_upx():
     """检查 UPX 是否可用，返回路径或 None"""
     try:
         result = subprocess.run(
-            ["upx", "--version"], capture_output=True,
-            text=True, timeout=5
+            ["upx", "--version"], capture_output=True, text=True, timeout=5
         )
         if result.returncode == 0:
             ver = result.stdout.strip().splitlines()[0]
@@ -209,7 +245,9 @@ def compress_with_upx(dist_dir, upx_path):
             try:
                 subprocess.run(
                     [upx_path, UPX_COMPRESSION_LEVEL, "-q", str(f)],
-                    capture_output=True, text=True, timeout=30,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
                     check=False,
                 )
                 size_after = f.stat().st_size
@@ -233,8 +271,12 @@ def clean():
     print("=== Cleaning build artifacts ===")
     # 只清理构建产物；不碰项目根目录下的 *.pyd/*.dll/*.a（可能是用户自己的文件）
     patterns = [
-        "dist", "*.build", "build_c", "build_nuitka",
-        ".nuitka_cache", "__pycache__",
+        "dist",
+        "*.build",
+        "build_c",
+        "build_nuitka",
+        ".nuitka_cache",
+        "__pycache__",
     ]
     stuck = []
     for pattern in patterns:
@@ -264,7 +306,6 @@ def _exclude_flags(packages):
     return " ".join(f"--nofollow-import-to={p}" for p in packages)
 
 
-
 def metadata_flags():
     """Windows 版本资源（产品名/公司/版本/版权/图标）。
 
@@ -274,23 +315,23 @@ def metadata_flags():
     sys.path.insert(0, str(ROOT))
     try:
         from version import __version__
-        raw = (__version__.split('.') + ['0', '0', '0', '0'])[:4]
-        ver4 = '.'.join(raw)
+
+        raw = (__version__.split(".") + ["0", "0", "0", "0"])[:4]
+        ver4 = ".".join(raw)
     except Exception:
-        ver4 = '0.0.0.0'
+        ver4 = "0.0.0.0"
     flags = (
         ' --company-name="FastDownloader"'
         ' --product-name="Fast Downloader Pro"'
         ' --file-description="Fast Downloader Pro - Multi-threaded Downloader"'
-        f' --file-version={ver4}'
-        f' --product-version={ver4}'
+        f" --file-version={ver4}"
+        f" --product-version={ver4}"
         ' --copyright="Copyright (c) 2026 swyuhyqiuhnsi737y7bt328ngegehd (MIT)"'
     )
-    icon = ROOT / 'assets' / 'app.ico'
+    icon = ROOT / "assets" / "app.ico"
     if icon.exists():
         flags += f' --windows-icon-from-ico="{icon}"'
     return flags
-
 
 
 def ship_license(target_dir):
@@ -300,6 +341,7 @@ def ship_license(target_dir):
         shutil.copy2(src, Path(target_dir) / "LICENSE.txt")
         print("  [OK] Shipped LICENSE.txt")
 
+
 def write_readme_note(target_dir):
     """把首次运行/白名单说明放进发布目录"""
     src = ROOT / "packaging" / "FIRST_RUN.txt"
@@ -307,6 +349,7 @@ def write_readme_note(target_dir):
         dest = Path(target_dir) / "安装说明（首次运行必读）.txt"
         shutil.copy2(src, dest)
         print(f"  [OK] Shipped first-run note -> {dest.name}")
+
 
 def build_onefile(mode="std"):
     """
@@ -325,28 +368,27 @@ def build_onefile(mode="std"):
     ensure_temp_space()
 
     # ── 基础参数（所有模式共用）─────────────────────────
-    plugin_flags = " ".join(
-        f"--enable-plugin={p}" for p in ENABLE_PLUGINS
-    )
-    include_flags = " ".join(
-        f"--include-package={p}" for p in FORCE_INCLUDE_PACKAGES
-    )
-    data_flags = " ".join(
-        f"--include-package-data={p}" for p in PACKAGE_DATA
-    )
+    plugin_flags = " ".join(f"--enable-plugin={p}" for p in ENABLE_PLUGINS)
+    include_flags = " ".join(f"--include-package={p}" for p in FORCE_INCLUDE_PACKAGES)
+    data_flags = " ".join(f"--include-package-data={p}" for p in PACKAGE_DATA)
+    # 原生 BT 引擎：onefile 需要作为数据文件塞进自解压 payload，运行时解压到
+    # __file__ 所在目录，torrent_engine.py 会在那里找到 fastbt.dll。
+    bt_dll = ensure_fastbt_dll(ROOT / "bt")
+    bt_flag = f' --include-data-file="{bt_dll}=fastbt.dll"' if bt_dll else ""
 
     base_flags = (
         f'"{PYTHON}" -m nuitka'
-        f' --standalone'
-        f' --onefile'
-        f' --assume-yes-for-downloads'
-        f' --windows-console-mode=disable'
+        f" --standalone"
+        f" --onefile"
+        f" --assume-yes-for-downloads"
+        f" --windows-console-mode=disable"
         f' --output-dir="{DIST}"'
-        f'{metadata_flags()}'
-        f' --jobs={memory_aware_jobs()}'
-        f' {plugin_flags}'
-        f' {include_flags}'
-        f' {data_flags}'
+        f"{metadata_flags()}"
+        f" --jobs={memory_aware_jobs()}"
+        f" {plugin_flags}"
+        f" {include_flags}"
+        f" {data_flags}"
+        f"{bt_flag}"
     )
 
     # ── 优化参数 ────────────────────────────────────────
@@ -374,7 +416,9 @@ def build_onefile(mode="std"):
     output = DIST / "main.exe"
     if not output.exists():
         # 兼容某些版本的输出路径：取最新生成的 exe，避免误选旧产物
-        candidates = sorted(DIST.glob("*.exe"), key=lambda f: f.stat().st_mtime, reverse=True)
+        candidates = sorted(
+            DIST.glob("*.exe"), key=lambda f: f.stat().st_mtime, reverse=True
+        )
         if candidates:
             output = candidates[0]
             print(f"  [INFO] Found output at: {output}")
@@ -458,18 +502,19 @@ def build_standalone_upx():
 
     cmd = (
         f'"{PYTHON}" -m nuitka'
-        f' --standalone'
-        f' --assume-yes-for-downloads'
-        f' --windows-console-mode=disable'
-        f' --lto=yes'
+        f" --standalone"
+        f" --assume-yes-for-downloads"
+        f" --windows-console-mode=disable"
+        f" --lto=yes"
         f' --output-dir="{DIST}"'
-        f' {plugin_flags}'
-        f' {include_flags}'
-        f' {data_flags}'
-        f' {exclude_flags}'
+        f" {plugin_flags}"
+        f" {include_flags}"
+        f" {data_flags}"
+        f" {exclude_flags}"
         f' "{ROOT / "main.py"}"'
     )
     run(cmd, "standalone")
+    ship_fastbt_dll(ROOT / "bt", DIST / "main.dist")
 
     # ── UPX 压缩 ─────────────────────────────────────────
     dist_dir = DIST / "main.dist"
@@ -484,7 +529,8 @@ def build_standalone_upx():
 
     # ── 统计 ────────────────────────────────────────────
     total_size = sum(
-        f.stat().st_size for f in dist_dir.rglob("*")
+        f.stat().st_size
+        for f in dist_dir.rglob("*")
         if f.is_file() and "__pycache__" not in str(f)
     )
     total_mb = total_size / (1024 * 1024)
@@ -511,6 +557,7 @@ def build_standalone_upx():
 
 
 # ─── 入口 ───────────────────────────────────────────────
+
 
 def main():
     args = set(sys.argv[1:])

@@ -25,6 +25,7 @@ Playwright 降级、断点续传、全局限速，深色现代 GUI。
 | SHA256 校验 | 下载后校验（可粘贴期望哈希，或自动读取服务器上的 `.sha256`），不通过不产出文件 |
 | 命令行模式 | `cli.py` 无图形界面依赖，支持多链接、并发、代理、JSON 输出，适合脚本/服务器 |
 | 插件系统 | DLL 插件，拖进窗口即安装；可挂钩 URL 改写、请求头、完成/失败事件 |
+| BitTorrent | 支持 `.torrent` 与磁力链；原生 C++ 引擎 `fastbt.dll`（DHT + HTTP(S)/UDP tracker + PEX + BEP9 元数据交换），可选上传/做种，与 HTTP 任务共用队列/暂停/详情 |
 | 令牌桶限速 | 全局速率精确可控，运行中可实时调整，不再受线程数影响 |
 | 剪贴板监控 | 复制 http(s) 链接时自动提示添加下载任务 |
 | 分类管理 | 视频 / 音乐 / 文档 / 程序 / 压缩包 / 未完成 / 已完成 + 关键词搜索 |
@@ -47,7 +48,11 @@ pip install -r requirements.txt
 #    若本机已装 Edge/Chrome 可跳过，程序会自动使用
 playwright install chromium
 
-# 3. 运行
+# 3. BT 引擎：仓库里已带预编译的 bt\dist\fastbt.dll，直接可用；
+#    改过 bt/ 下的 C++ 源码时才需要重新编译（要求 g++ 在 PATH 中）
+cd bt && build_bt.bat && cd ..
+
+# 4. 运行
 python main.py
 ```
 
@@ -66,6 +71,9 @@ python main.py
 - **保存路径**可直接编辑/粘贴，也可点"选择文件夹"；改了文件夹会同时记为默认下载目录。
   链接变化时会自动按新文件名刷新默认路径（手动改过的路径不会被覆盖）。
 - **批量下载**（Ctrl+B）：每行一个 URL，选择保存目录后统一添加。
+- **种子 / 磁力**：把 `.torrent` 文件直接拖进主窗口，或在"添加"里点 **种子文件...**；
+  也可以粘贴 `magnet:?xt=urn:btih:...` 磁力链。BT 任务的保存路径是**目录**，
+  没有 HTTP 任务的 SHA256/文件名推断逻辑。
 
 ### 任务操作
 
@@ -84,8 +92,33 @@ python main.py
 - **队列**：设置里的"同时下载任务数"决定并发上限，超出的任务显示"排队中"，有空位自动开始。
 - **优先级**：右键任务 → 高/低/普通优先级，空出槽位时高优先级先跑。
 - **设置**：默认下载目录、线程数、并发任务数、全局限速、代理、超时、重试、
-  自定义请求头、浏览器 Cookie 策略、TLS 校验、文件冲突策略、磁盘空间保护、启动时检查更新。
+  自定义请求头、浏览器 Cookie 策略、TLS 校验、文件冲突策略、磁盘空间保护、启动时检查更新、
+  BT 上传/做种（可选，默认关闭）、BT 监听端口与上传限速。
 - **检查更新**：菜单 **帮助 → 检查更新**；也可以在设置里关闭启动时的自动检查。
+
+### BitTorrent（种子 / 磁力）
+
+BT 下载由**原生引擎**完成：`bt/` 下的 C++17 源码编译成 `fastbt.dll`（稳定 C ABI），
+Python 侧（`torrent_engine.py`）用 ctypes 调用，GUI/CLI 复用同一套任务模型。
+
+- **输入**：`.torrent` 文件（拖拽 / 种子文件按钮 / CLI 参数）或磁力链（`magnet:?xt=urn:btih:...`）；
+- **找 peer**：HTTP(S) / UDP tracker（磁力链的 `tr=` 参数）+ 内置公共 DHT 节点 + PEX（BEP11 peer 交换），三者可同时用；
+- **磁力链元数据**：BEP10 扩展协议 + BEP9 `ut_metadata`，拿到 info dict 后校验 infohash 再开始下载；
+- **数据校验**：每个 piece 下载后立即 SHA1 校验，不通过就重新请求并踢掉坏 peer；
+- **速度优化**：rarest-first 分片选择（先下冷门分片，避免最后卡在个别分片）、
+  按连接数动态扩展同时下载的分片数（最多 40 片）、每 peer 最多 64 个在途块的深请求管道
+  （高延迟链路也能跑满带宽）、尾盘 endgame（同一块向多个 peer 重复请求，谁先返回用谁的并取消其余）、
+  最多 50 个 peer 连接；
+- **断点续传**：任务状态存 `%LOCALAPPDATA%\FastDownloader\bt_state\`（源码运行为项目根目录的
+  `bt_state/`），重启后校验已有数据再续传；
+- **队列/限速**：与 HTTP 任务共用并发队列与工具栏限速（BT 下载限速作用于全局下载速率）；
+- **上传/做种（可选）**：设置里开启后，已完成的 BT 任务会保持连接并上传；可配置监听端口
+  （0=自动）和上传限速（KB/s），任务详情里显示上传速度、累计上传与分享率。
+  **默认关闭**（只下载）；公网做种需要自行在路由器/防火墙做端口映射，否则只能被动连出；
+- **详情**：右键 → 查看详情，可看到 infohash、peer/做种数、分片进度、上传/分享率和文件列表。
+
+> 默认是**只下载**模式（可在设置里开启上传/做种）；仍不支持 MSE 加密 / uTP / IPv6。
+> 磁力链能否找到 peer 取决于 tracker、DHT 与 PEX 是否可达；网络受限时可能一直停在"获取元数据"。
 
 ### 远程服务器
 
@@ -130,6 +163,9 @@ python main.py
 |----------|----------|----------|
 | 单文件版 `FastDownloader.exe` | `FastDownloader.exe` | 直接替换自身 |
 | 目录版（zip 解压后运行） | `fastdownloader.zip` | 解压后覆盖安装目录 |
+
+> 两个构建脚本都会自动检查 `bt/dist/fastbt.dll`：缺失时调用 `bt/build_bt.bat` 重新编译，
+> 并把 DLL 放进 standalone 目录 / onefile payload（BT 功能随包分发）。
 | 源码运行 | —— | 不自动更新（提示用 git pull） |
 
 流程：下载到 `%TEMP%\fd_update` → **校验 sha256**（GitHub API 提供摘要，不匹配就丢弃）
@@ -183,6 +219,7 @@ python main.py
 | `cookie_cache.json` | Cookie 缓存 |
 | `servers.json` | 远程服务器配置（含明文密码，注意保管） |
 | `tasks.json` | 任务列表（重启后恢复；不自动开始下载） |
+| `bt_state/` | BT 任务的元数据与续传状态（按 infohash 存 JSON） |
 | `*.part` | 未完成的下载临时文件，删除即放弃续传 |
 
 > **源码运行**时上述文件位于项目根目录；
@@ -275,6 +312,12 @@ fastdownloader/
 ├── assets/app.ico          # 应用图标（构建时写入 exe 版本资源）
 ├── packaging/FIRST_RUN.txt # 随发布包分发的首次运行/白名单说明
 ├── plugin_host.py          # 插件宿主（ctypes 加载 .dll 并调用钩子）
+├── torrent_engine.py       # BT 引擎的 Python 封装（ctypes 调 fastbt.dll）
+├── bt/                     # 原生 BitTorrent 引擎（C++17 -> fastbt.dll）
+│   ├── fastbt_api.h        #   对 Python 的稳定 C ABI
+│   ├── *.cpp / *.h         #   bencode / 元数据 / DHT / tracker / peer / 引擎
+│   ├── build_bt.bat        #   编译脚本 -> bt/dist/fastbt.dll
+│   └── dist/fastbt.dll     #   预编译产物（运行时加载）
 ├── plugins/                # 插件接口头文件与示例插件
 ├── updater.py              # 更新检查 / 下载校验 / 解压 / 后台替换
 ├── tests/                  # 测试（故障注入服务器 + 引擎/队列/GUI 测试）
@@ -293,6 +336,7 @@ fastdownloader/
 | 浏览器引擎 | Playwright（Edge / Chrome / Chromium） |
 | Cookie 解密 | pycryptodome（AES-GCM）+ pywin32（DPAPI） |
 | 编译工具 | Nuitka |
+| BT 引擎 | C++17（WinSock / WinHTTP / DHT），编译为 `fastbt.dll` 供 ctypes 调用 |
 | Python | 3.12 |
 
 ## ❓ 常见问题
@@ -312,6 +356,13 @@ fastdownloader/
 会。分片级重试（默认 3 次，指数退避）只针对连接重置／超时／5xx／429 等可恢复故障，
 并从已写入位置带 Range 续传；4xx（认证、权限、不存在）直接报错不空转。
 重试可在**设置 → 重试**里调整次数与退避。
+
+**BT 任务一直"获取元数据"/没有速度？**
+
+磁力链要先通过 tracker（`tr=` 参数）或公共 DHT 找到 peer 才能拿到元数据。
+公司/校园网常封 UDP，DHT 会不可达；可以换带 tracker 的磁力链，或直接用 `.torrent` 文件。
+已支持 DHT/PEX，但冷门资源仍可能找不到 peer；确认为网络封锁时换带 tracker 的种子/开启代理试试。
+另外 BT 任务同样受工具栏"限速"控制，确认没有误设限速。
 
 **怎么让某个任务先下载？**
 
@@ -350,6 +401,13 @@ python cli.py https://example.com/f.iso --sha256 <64位哈希>
 
 # JSON 输出 + 输出文件哈希，方便脚本处理
 python cli.py URL -o D:\\dl --json --hash
+
+# BitTorrent：种子文件 / 磁力链（-o 是保存目录）
+python cli.py movie.torrent -o D:\\Downloads
+python cli.py "magnet:?xt=urn:btih:..." -o D:\\Downloads --json
+
+# BitTorrent 做种：下载完成后继续上传，Ctrl+C 结束
+python cli.py movie.torrent -o D:\\Downloads --bt-upload --bt-listen-port 6881
 ```
 
 打包版同样可用——程序没有控制台窗口，会**自动挂接到调用它的那个控制台**：
@@ -371,6 +429,10 @@ FastDownloader.exe --cli https://example.com/big.zip -o D:\\Downloads
 | `-s, --speed-limit` | 全局限速 KB/s |
 | `--conflict` | 目标已存在时：`rename`（默认命令行是 `overwrite`）/ `overwrite` / `skip` |
 | `--json` | 输出结构化结果 |
+| `--torrent FILE\|MAGNET` | 种子文件或磁力链（也可直接作为位置参数；`-o` 此时是保存目录） |
+| `--bt-upload` | 允许 BT 上传/做种（默认只下载；下载完成后保持做种，Ctrl+C 退出） |
+| `--bt-listen-port PORT` | BT 监听端口（0=自动；仅上传/做种时生效） |
+| `--bt-upload-limit KB` | BT 上传限速 KB/s（0=不限；仅上传/做种时生效） |
 | `--no-progress` | 不显示进度 |
 
 ### 退出码

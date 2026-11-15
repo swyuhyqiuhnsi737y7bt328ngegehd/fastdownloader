@@ -68,7 +68,9 @@ def ensure_temp_space(required_mb=2000):
         print(f"  [OK] 临时目录 {tmp}（剩余 {free_mb} MB）")
         return None
 
-    print(f"  [WARN] 临时目录空间不足：{tmp} 仅剩 {free_mb} MB，编译约需 {required_mb} MB")
+    print(
+        f"  [WARN] 临时目录空间不足：{tmp} 仅剩 {free_mb} MB，编译约需 {required_mb} MB"
+    )
     for letter in string.ascii_uppercase:
         drive = f"{letter}:\\"
         if not os.path.exists(drive):
@@ -110,9 +112,10 @@ def nuitka_cache_dir():
     if not local and os.name == "nt":
         try:
             import ctypes
+
             buf = ctypes.create_unicode_buffer(260)
             # CSIDL_LOCAL_APPDATA = 0x001c
-            if ctypes.windll.shell32.SHGetFolderPathW(None, 0x001c, None, 0, buf) == 0:
+            if ctypes.windll.shell32.SHGetFolderPathW(None, 0x001C, None, 0, buf) == 0:
                 local = buf.value
         except Exception:
             local = None
@@ -136,8 +139,11 @@ def nuitka_mingw_url():
     try:
         import inspect
         import nuitka.utils.Download as dl
+
         src = inspect.getsource(dl)
-        for url in re.findall(r'"(https://github\.com/brechtsanders/winlibs_mingw[^"]+)"', src):
+        for url in re.findall(
+            r'"(https://github\.com/brechtsanders/winlibs_mingw[^"]+)"', src
+        ):
             if "x86_64" in url and url.endswith(".zip"):
                 return url
     except Exception:
@@ -156,7 +162,9 @@ def check_compiler_cache():
         for archive in downloads.rglob("*.zip"):
             if not _archive_is_ok(archive):
                 size_mb = archive.stat().st_size / 1048576
-                print(f"  [WARN] 编译器缓存损坏（{size_mb:.1f}MB，下载不完整），已删除:")
+                print(
+                    f"  [WARN] 编译器缓存损坏（{size_mb:.1f}MB，下载不完整），已删除:"
+                )
                 print(f"         {archive}")
                 try:
                     archive.unlink()
@@ -173,8 +181,9 @@ def _other_cache_roots():
     if not local and os.name == "nt":
         try:
             import ctypes
+
             buf = ctypes.create_unicode_buffer(260)
-            if ctypes.windll.shell32.SHGetFolderPathW(None, 0x001c, None, 0, buf) == 0:
+            if ctypes.windll.shell32.SHGetFolderPathW(None, 0x001C, None, 0, buf) == 0:
                 local = buf.value
         except Exception:
             local = None
@@ -195,7 +204,9 @@ def reuse_existing_compiler_archive(target, version, filename):
         except OSError:
             pass
         if _archive_is_ok(candidate):
-            print(f"  [OK] 复用已有的编译器包（{candidate.stat().st_size / 1048576:.0f}MB）:")
+            print(
+                f"  [OK] 复用已有的编译器包（{candidate.stat().st_size / 1048576:.0f}MB）:"
+            )
             print(f"       {candidate}")
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -238,8 +249,23 @@ def ensure_compiler_archive():
     print(f"         {url}")
     target.parent.mkdir(parents=True, exist_ok=True)
     curl = shutil.which("curl") or "curl"
-    cmd = [curl, "-L", "--retry", "20", "--retry-delay", "3", "--retry-all-errors",
-           "-C", "-", "--connect-timeout", "30", "--progress-bar", "-o", str(target), url]
+    cmd = [
+        curl,
+        "-L",
+        "--retry",
+        "20",
+        "--retry-delay",
+        "3",
+        "--retry-all-errors",
+        "-C",
+        "-",
+        "--connect-timeout",
+        "30",
+        "--progress-bar",
+        "-o",
+        str(target),
+        url,
+    ]
     try:
         subprocess.run(cmd, check=False)
     except OSError as e:
@@ -247,7 +273,9 @@ def ensure_compiler_archive():
         return True
 
     if _archive_is_ok(target):
-        print(f"  [OK] 编译器包下载完成并校验通过（{target.stat().st_size / 1048576:.0f}MB）")
+        print(
+            f"  [OK] 编译器包下载完成并校验通过（{target.stat().st_size / 1048576:.0f}MB）"
+        )
         return True
 
     print("  [WARN] 下载后校验仍未通过（网络可能仍不稳定）。")
@@ -261,24 +289,28 @@ def ensure_compiler_archive():
 
 # ---------------------------------------------------------------- 产物占用检查
 
+
 def running_processes(names):
     """列出正在运行的同名进程（Windows），如 ['FastDownloader.exe (PID 1234)']。
 
     为什么要在构建前查：程序还开着的时候，它的 exe 会被锁住，替换必然失败。
     """
-    if os.name != 'nt':
+    if os.name != "nt":
         return []
     wanted = {str(n).lower() for n in names}
     try:
         result = subprocess.run(
-            ['tasklist', '/FO', 'CSV', '/NH'],
-            capture_output=True, text=True, timeout=20,
-            encoding='utf-8', errors='replace',
+            ["tasklist", "/FO", "CSV", "/NH"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            encoding="utf-8",
+            errors="replace",
         )
     except (OSError, subprocess.SubprocessError):
         return []
     found = []
-    for line in (result.stdout or '').splitlines():
+    for line in (result.stdout or "").splitlines():
         fields = [f.strip().strip('"') for f in line.split('","')]
         if len(fields) >= 2 and fields[0].lower() in wanted:
             found.append(f"{fields[0]} (PID {fields[1]})")
@@ -296,7 +328,7 @@ def locked_reason(path):
     target = Path(path)
     if not target.exists():
         return None
-    probe = target.with_name(target.name + '.fdlock')
+    probe = target.with_name(target.name + ".fdlock")
     try:
         os.replace(target, probe)
         os.replace(probe, target)
@@ -325,3 +357,45 @@ def check_output_available(paths, process_names=()):
     print("         提示：刚关闭程序后杀毒软件可能仍在扫描该文件，等几秒再试。")
     print()
     return False
+
+
+# ---------------------------------------------------------------- 原生 BT 引擎
+
+BT_DLL_NAME = "fastbt.dll"
+
+
+def ensure_fastbt_dll(bt_dir):
+    """确保原生 BT 引擎已编译（bt/dist/fastbt.dll），缺失时调用 build_bt.bat。
+
+    返回 DLL 的 Path；编译失败返回 None（只警告，不中断主体程序打包）。
+    """
+    bt_dir = Path(bt_dir)
+    dll = bt_dir / "dist" / BT_DLL_NAME
+    if dll.exists():
+        print(f"  [OK] BT 引擎已就绪（{dll.stat().st_size / 1048576:.1f} MB）")
+        return dll
+    bat = bt_dir / "build_bt.bat"
+    if not bat.exists():
+        print("  [WARN] 未找到 bt/build_bt.bat，打包产物将不含 BT 功能")
+        return None
+    print("=== Building native BT engine (bt/build_bt.bat) ===")
+    try:
+        proc = subprocess.run(["cmd", "/c", str(bat)], cwd=str(bt_dir))
+    except OSError as exc:
+        print(f"  [WARN] 无法运行 bt/build_bt.bat：{exc}")
+        return None
+    if proc.returncode != 0 or not dll.exists():
+        print("  [WARN] fastbt.dll 编译失败，打包产物将不含 BT 功能")
+        return None
+    print(f"  [OK] fastbt.dll（{dll.stat().st_size / 1048576:.1f} MB）")
+    return dll
+
+
+def ship_fastbt_dll(bt_dir, target_dir):
+    """把 fastbt.dll 拷贝到 standalone 产物目录（程序从 exe 同目录加载）。"""
+    dll = ensure_fastbt_dll(bt_dir)
+    target = Path(target_dir)
+    if dll and target.is_dir():
+        shutil.copy2(dll, target / BT_DLL_NAME)
+        print(f"  [OK] Shipped {BT_DLL_NAME}")
+    return dll

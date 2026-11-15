@@ -24,3 +24,10 @@ build_nuitka/
 !plugins/examples/dist/*.dll
 *.exe
 *.zip
+# BT 原生引擎构建产物
+/bt/build_tmp/
+# dist 里只保留预编译的 fastbt.dll（随仓库分发，源码用户免装编译器）
+/bt/dist/*
+!/bt/dist/fastbt.dll
+# BT 任务运行时状态（源码运行时落在仓库根目录）
+/bt_state/

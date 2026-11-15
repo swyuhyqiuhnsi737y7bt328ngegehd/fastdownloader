@@ -20,9 +20,15 @@ import platform
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_env import (available_memory_mb, check_compiler_cache,  # noqa: E402
-                       check_output_available, ensure_compiler_archive,
-                       ensure_temp_space, memory_aware_jobs)
+from build_env import (
+    available_memory_mb,
+    check_compiler_cache,  # noqa: E402
+    check_output_available,
+    ensure_compiler_archive,
+    ensure_temp_space,
+    memory_aware_jobs,
+    ship_fastbt_dll,
+)
 
 if sys.platform == "win32":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -48,8 +54,13 @@ def run(cmd, label=""):
     print(f"  {prefix}{cmd[:120]}{'...' if len(cmd) > 120 else ''}")
 
     result = subprocess.run(
-        cmd, shell=True, cwd=str(ROOT),
-        capture_output=True, text=True, encoding="utf-8", errors="replace"
+        cmd,
+        shell=True,
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     output = result.stdout + result.stderr
 
@@ -70,8 +81,14 @@ def clean():
     print("=== Cleaning build artifacts ===")
     # 只清理构建产物；不碰项目根目录下的 *.pyd/*.dll/*.a（可能是用户自己的文件）
     stuck = []
-    for pattern in ["dist", "*.build", "build_c", "build_nuitka",
-                     ".nuitka_cache", "__pycache__"]:
+    for pattern in [
+        "dist",
+        "*.build",
+        "build_c",
+        "build_nuitka",
+        ".nuitka_cache",
+        "__pycache__",
+    ]:
         for p in ROOT.glob(pattern):
             try:
                 if p.is_dir():
@@ -93,7 +110,6 @@ def clean():
     print("  [OK] Cleaned\n")
 
 
-
 def metadata_flags():
     """Windows 版本资源（产品名/公司/版本/版权/图标）。
 
@@ -103,22 +119,24 @@ def metadata_flags():
     sys.path.insert(0, str(ROOT))
     try:
         from version import __version__
-        raw = (__version__.split('.') + ['0', '0', '0', '0'])[:4]
-        ver4 = '.'.join(raw)
+
+        raw = (__version__.split(".") + ["0", "0", "0", "0"])[:4]
+        ver4 = ".".join(raw)
     except Exception:
-        ver4 = '0.0.0.0'
+        ver4 = "0.0.0.0"
     flags = (
         ' --company-name="FastDownloader"'
         ' --product-name="Fast Downloader Pro"'
         ' --file-description="Fast Downloader Pro - Multi-threaded Downloader"'
-        f' --file-version={ver4}'
-        f' --product-version={ver4}'
+        f" --file-version={ver4}"
+        f" --product-version={ver4}"
         ' --copyright="Copyright (c) 2026 swyuhyqiuhnsi737y7bt328ngegehd (MIT)"'
     )
-    icon = ROOT / 'assets' / 'app.ico'
+    icon = ROOT / "assets" / "app.ico"
     if icon.exists():
         flags += f' --windows-icon-from-ico="{icon}"'
     return flags
+
 
 def build_main():
     """
@@ -136,12 +154,12 @@ def build_main():
 
     cmd = (
         f'"{PYTHON}" -m nuitka'
-        f' --standalone --assume-yes-for-downloads'
-        f' --enable-plugin=pyqt5'
-        f' --windows-console-mode=disable'
+        f" --standalone --assume-yes-for-downloads"
+        f" --enable-plugin=pyqt5"
+        f" --windows-console-mode=disable"
         f' --output-dir="{DIST}"'
-        f'{metadata_flags()}'
-        f' --jobs={memory_aware_jobs()}'
+        f"{metadata_flags()}"
+        f" --jobs={memory_aware_jobs()}"
         f' "{ROOT / "main.py"}"'
     )
     run(cmd, "main.exe")
@@ -160,9 +178,7 @@ def cleanup_dist():
     print("  [OK] Cleaned\n")
 
 
-
 README_NOTE_NAME = "安装说明（被杀软拦截请看这里）.txt"
-
 
 
 def ship_license(target_dir):
@@ -172,18 +188,20 @@ def ship_license(target_dir):
         shutil.copy2(src, Path(target_dir) / "LICENSE.txt")
         print("  [OK] Shipped LICENSE.txt")
 
+
 def write_readme_note(target_dir):
     """把白名单/误报说明放进发布包：用户解压后第一眼就能看到。
 
     注意：只是放一份说明文本，程序自身不会去碰杀软设置。
     """
-    note = (target_dir / "安装说明（首次运行必读）.txt")
+    note = target_dir / "安装说明（首次运行必读）.txt"
     src = ROOT / "packaging" / "FIRST_RUN.txt"
     if src.exists():
         shutil.copy2(src, note)
         print(f"  [OK] Shipped first-run note -> {note.name}")
     else:
         print("  [WARN] packaging/FIRST_RUN.txt missing, skipped")
+
 
 def make_zip():
     zip_path = ROOT / ZIP_NAME
@@ -211,8 +229,9 @@ def print_summary():
     else:
         print("  [FAIL] main.exe missing!")
 
-    total_mb = sum(f.stat().st_size for f in DIST_MAIN.rglob("*")
-                   if f.is_file()) / 1048576
+    total_mb = (
+        sum(f.stat().st_size for f in DIST_MAIN.rglob("*") if f.is_file()) / 1048576
+    )
     print(f"  Output:  {DIST_MAIN}")
     print(f"  Total:   {total_mb:.1f} MB")
     print(f"\n  Run:     dist\\main.dist\\main.exe")
@@ -226,8 +245,9 @@ def main():
         return
 
     # 先确认产物没被占用，避免白跑一趟（详见 build_env.check_output_available）
-    if not check_output_available([DIST_MAIN / "main.exe"],
-                                  ["FastDownloader.exe", "main.exe"]):
+    if not check_output_available(
+        [DIST_MAIN / "main.exe"], ["FastDownloader.exe", "main.exe"]
+    ):
         sys.exit(1)
 
     if "--zip" in args:
@@ -236,6 +256,7 @@ def main():
     build_main()
 
     cleanup_dist()
+    ship_fastbt_dll(ROOT / "bt", DIST_MAIN)
 
     print_summary()
 
