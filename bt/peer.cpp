@@ -24,6 +24,14 @@ constexpr int kMaxPieceBlock = 16384;
 constexpr int kLocalUtMetadataId = 1;
 constexpr int kLocalUtPexId = 2;
 constexpr size_t kMaxPexPeers = 50;  // BEP11 建议单条消息最多 50 个 peer
+enum ProxyState {
+    kProxyNone = 0,
+    kProxyTcp = 1,
+    kProxySocksGreeting = 2,
+    kProxySocksConnect = 3,
+    kProxyHttpConnect = 4,
+};
+constexpr size_t kMaxProxyHandshake = 64 * 1024;
 
 uint32_t be32(const char* p) {
     return (static_cast<uint32_t>(static_cast<uint8_t>(p[0])) << 24) |
@@ -152,14 +160,21 @@ bool Peer::connect_async(const PeerAddr& addr, int64_t now_ms, std::string* err)
                sizeof(nodelay));
     int rcvbuf = 256 * 1024;
     setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&rcvbuf), sizeof(rcvbuf));
+    const bool via_proxy = proxy_.enabled();
+    const PeerAddr connect_addr = via_proxy ? proxy_.addr : addr;
     sockaddr_in sa{};
     sa.sin_family = AF_INET;
-    sa.sin_addr.s_addr = addr.ip;
-    sa.sin_port = htons(addr.port);
+    sa.sin_addr.s_addr = connect_addr.ip;
+    sa.sin_port = htons(connect_addr.port);
     int rc = ::connect(s, reinterpret_cast<const sockaddr*>(&sa), sizeof(sa));
     if (rc == 0) {
         sock_ = s;
         connecting_ = false;
+        if (via_proxy) {
+            proxy_state_ = kProxyTcp;
+            start_proxy_handshake();
+            return true;
+        }
         PeerEvent ev;
         ev.type = PeerEventType::kConnected;
         emit(ev);
@@ -175,6 +190,7 @@ bool Peer::connect_async(const PeerAddr& addr, int64_t now_ms, std::string* err)
     }
     sock_ = s;
     connecting_ = true;
+    proxy_state_ = via_proxy ? kProxyTcp : kProxyNone;
     return true;
 }
 
@@ -208,6 +224,8 @@ void Peer::close() {
     }
     closed_ = true;
     connecting_ = false;
+    proxy_state_ = kProxyNone;
+    proxy_buf_.clear();
     in_.clear();
     in_pos_ = 0;
     out_.clear();
@@ -305,16 +323,24 @@ void Peer::on_writable(int64_t /*now_ms*/) {
             return;
         }
         connecting_ = false;
-        PeerEvent ev;
-        ev.type = PeerEventType::kConnected;
-        emit(ev);
-        send_handshake();
+        if (proxy_.enabled()) {
+            start_proxy_handshake();
+        } else {
+            PeerEvent ev;
+            ev.type = PeerEventType::kConnected;
+            emit(ev);
+            send_handshake();
+        }
     }
     flush_send_buffer();
 }
 
 void Peer::on_readable(int64_t now_ms) {
     if (sock_ == INVALID_SOCKET) return;
+    if (proxy_state_ != kProxyNone) {
+        if (!pump_proxy()) return;
+        if (proxy_state_ != kProxyNone) return;
+    }
     char buffer[kRecvChunk];
     size_t total_read = 0;
     for (;;) {
@@ -698,6 +724,148 @@ void Peer::tick(int64_t now_ms) {
         put_be32(frame, 0);
         append_bytes(frame.data(), frame.size());
     }
+    flush_send_buffer();
+}
+
+void Peer::start_proxy_handshake() {
+    if (!proxy_.enabled()) {
+        proxy_state_ = kProxyNone;
+        PeerEvent ev;
+        ev.type = PeerEventType::kConnected;
+        emit(ev);
+        send_handshake();
+        flush_send_buffer();
+        return;
+    }
+    if (proxy_.type == ProxyType::kSocks5) {
+        proxy_state_ = kProxySocksGreeting;
+        const char greeting[3] = {5, 1, 0};  // VER=5, NMETHODS=1, NO AUTH
+        append_bytes(greeting, sizeof(greeting));
+        flush_send_buffer();
+        return;
+    }
+    proxy_state_ = kProxyHttpConnect;
+    in_addr ia{};
+    ia.s_addr = addr_.ip;
+    char host[INET_ADDRSTRLEN] = {0};
+    inet_ntop(AF_INET, &ia, host, sizeof(host));
+    std::string target = std::string(host) + ":" + std::to_string(addr_.port);
+    std::string req = "CONNECT " + target + " HTTP/1.1\r\nHost: " + target +
+                      "\r\nProxy-Connection: Keep-Alive\r\n\r\n";
+    append_bytes(req.data(), req.size());
+    flush_send_buffer();
+}
+
+bool Peer::pump_proxy() {
+    char buffer[1024];
+    for (;;) {
+        int n = ::recv(sock_, buffer, static_cast<int>(sizeof(buffer)), 0);
+        if (n == 0) {
+            set_fatal("proxy closed connection during handshake");
+            return false;
+        }
+        if (n == SOCKET_ERROR) {
+            int code = WSAGetLastError();
+            if (code == WSAEWOULDBLOCK) break;
+            set_fatal("proxy recv failed: " + win_socket_error_text(code));
+            return false;
+        }
+        proxy_buf_.append(buffer, static_cast<size_t>(n));
+        if (proxy_buf_.size() > kMaxProxyHandshake) {
+            set_fatal("proxy handshake response too large");
+            return false;
+        }
+        if (n < static_cast<int>(sizeof(buffer))) break;
+    }
+    for (;;) {
+        if (proxy_state_ == kProxySocksGreeting) {
+            if (proxy_buf_.size() < 2) return true;
+            if (static_cast<uint8_t>(proxy_buf_[0]) != 5) {
+                set_fatal("bad SOCKS5 greeting version");
+                return false;
+            }
+            if (static_cast<uint8_t>(proxy_buf_[1]) != 0) {
+                set_fatal("SOCKS5 proxy requires authentication (unsupported)");
+                return false;
+            }
+            proxy_buf_.erase(0, 2);
+            std::string req;
+            req.push_back(5);  // VER
+            req.push_back(1);  // CONNECT
+            req.push_back(0);  // RSV
+            req.push_back(1);  // ATYP IPv4
+            uint32_t ip = addr_.ip;  // 已是网络字节序
+            req.append(reinterpret_cast<const char*>(&ip), 4);
+            uint16_t port = htons(addr_.port);
+            req.append(reinterpret_cast<const char*>(&port), 2);
+            append_bytes(req.data(), req.size());
+            flush_send_buffer();
+            proxy_state_ = kProxySocksConnect;
+            continue;
+        }
+        if (proxy_state_ == kProxySocksConnect) {
+            if (proxy_buf_.size() < 4) return true;
+            if (static_cast<uint8_t>(proxy_buf_[0]) != 5) {
+                set_fatal("bad SOCKS5 connect reply version");
+                return false;
+            }
+            const uint8_t rep = static_cast<uint8_t>(proxy_buf_[1]);
+            if (rep != 0) {
+                set_fatal("SOCKS5 connect rejected (code " + std::to_string(rep) + ")");
+                return false;
+            }
+            const uint8_t atyp = static_cast<uint8_t>(proxy_buf_[3]);
+            size_t need = 0;
+            if (atyp == 1) {
+                need = 4 + 4 + 2;
+            } else if (atyp == 3) {
+                if (proxy_buf_.size() < 5) return true;
+                need = 4 + 1 + static_cast<uint8_t>(proxy_buf_[4]) + 2;
+            } else if (atyp == 4) {
+                need = 4 + 16 + 2;
+            } else {
+                set_fatal("SOCKS5 unsupported reply address type");
+                return false;
+            }
+            if (proxy_buf_.size() < need) return true;
+            proxy_buf_.erase(0, need);
+            proxy_state_ = kProxyNone;
+            finish_proxy_tunnel();
+            return true;
+        }
+        if (proxy_state_ == kProxyHttpConnect) {
+            size_t pos = proxy_buf_.find("\r\n\r\n");
+            if (pos == std::string::npos) return true;
+            std::string head = proxy_buf_.substr(0, pos);
+            int status = 0;
+            size_t sp = head.find(' ');
+            if (sp != std::string::npos) status = std::atoi(head.c_str() + sp + 1);
+            if (status != 200) {
+                set_fatal("HTTP proxy CONNECT failed (status " + std::to_string(status) + ")");
+                return false;
+            }
+            proxy_buf_.erase(0, pos + 4);
+            proxy_state_ = kProxyNone;
+            finish_proxy_tunnel();
+            return true;
+        }
+        return true;
+    }
+}
+
+void Peer::finish_proxy_tunnel() {
+    if (!proxy_buf_.empty()) {
+        if (in_.size() + proxy_buf_.size() > kMaxInBuffer) {
+            set_fatal("receive buffer overflow");
+            return;
+        }
+        in_.append(proxy_buf_);
+        proxy_buf_.clear();
+    }
+    PeerEvent ev;
+    ev.type = PeerEventType::kConnected;
+    emit(ev);
+    send_handshake();
     flush_send_buffer();
 }
 

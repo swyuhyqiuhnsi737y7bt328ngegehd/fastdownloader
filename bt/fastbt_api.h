@@ -55,7 +55,8 @@ typedef enum fd_bt_state {
 /* 初始化配置。字符串指针只在 fd_bt_init 调用期间读取，调用方可立即释放。 */
 typedef struct fd_bt_config {
     const char* data_dir;      /* UTF-8：元数据/续传目录；NULL 或空 = 不持久化 */
-    const char* proxy;         /* UTF-8：http://host:port，只用于 tracker；NULL/空 = 直连 */
+    const char* proxy;         /* UTF-8：http(s):// 或 socks5://host:port；NULL/空 = 直连。
+                                  http(s) 同时用于 tracker 与 peer（CONNECT）；socks5 只用于 peer */
     const char* dht_bootstrap; /* UTF-8：逗号分隔 host:port；NULL/空 = 内置公共 DHT 节点 */
     int32_t listen_port;       /* 做种监听端口；0 = 自动端口。enable_upload=0 时不监听 */
     int32_t connection_limit;  /* 总连接数上限；0 = 默认 50 */

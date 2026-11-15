@@ -14,7 +14,7 @@ Playwright 降级、断点续传、全局限速，深色现代 GUI。
 | 断点续传 | 下载进度写入 `.part` 临时文件，暂停/崩溃后重新开始会自动续传 |
 | 全局限速 | 设置 KB/s 限速并分摊到各线程；对运行中任务实时生效 |
 | 自动重试 | 分片失败按指数退避自动重试（含抖动），并从已写入位置继续，不重复下载；4xx 不重试 |
-| 代理 / SOCKS | 支持 http(s) / socks4 / socks5 代理，下载与浏览器降级均生效 |
+| 代理 / SOCKS | 支持 http(s) / socks4 / socks5 代理；下载、浏览器降级与 BT peer 连接均生效（BT tracker 走 http(s) 代理） |
 | 自定义请求头 | 可附加 Referer / Authorization / Cookie 等任意请求头 |
 | 任务队列 | 同时下载任务数上限，超出自动排队；支持高/低优先级插队 |
 | 任务持久化 | 任务列表落盘，重启后自动恢复，未完成任务可断点续传 |
@@ -145,7 +145,7 @@ Python 侧（`torrent_engine.py`）用 ctypes 调用，GUI/CLI 复用同一套�
 
 | 配置 | 说明 |
 |------|------|
-| 代理 | `http://host:port`、`socks5://host:port` 等，留空直连；对 Playwright 降级同样生效 |
+| 代理 | `http://host:port`、`socks5://host:port` 等，留空直连；对 Playwright 降级同样生效；BT peer 连接也走该代理（socks5 时 tracker 直连） |
 | 连接/停滞超时 | 建连超时；停滞超时指"连上后长时间收不到数据"即判定失败并重试 |
 | 分片重试 | 每个分片失败后的重试次数与初始退避，退避按 `退避×2ⁿ` 增长（上限 30s，含随机抖动） |
 | 自定义请求头 | 每行 `Name: Value`，会覆盖同名默认头（例如 `Referer`、`Authorization`） |
@@ -361,7 +361,8 @@ fastdownloader/
 
 磁力链要先通过 tracker（`tr=` 参数）或公共 DHT 找到 peer 才能拿到元数据。
 公司/校园网常封 UDP，DHT 会不可达；可以换带 tracker 的磁力链，或直接用 `.torrent` 文件。
-已支持 DHT/PEX，但冷门资源仍可能找不到 peer；确认为网络封锁时换带 tracker 的种子/开启代理试试。
+已支持 DHT/PEX，但冷门资源仍可能找不到 peer；确认为网络封锁时换带 tracker 的种子，
+或在设置里填 socks5 代理（BT 的 peer 连接也会走代理）。
 另外 BT 任务同样受工具栏"限速"控制，确认没有误设限速。
 
 **怎么让某个任务先下载？**

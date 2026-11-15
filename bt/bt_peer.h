@@ -28,6 +28,16 @@ enum class PeerEventType {
     kError,         // 协议/IO 错误（随后应断开）
 };
 
+// peer TCP 连接代理：SOCKS5（无认证）或 HTTP CONNECT；kNone = 直连。
+// tracker 仍按原逻辑使用 HTTP(S) 代理，二者互不影响。
+enum class ProxyType { kNone = 0, kSocks5 = 1, kHttpConnect = 2 };
+
+struct ProxyConfig {
+    ProxyType type = ProxyType::kNone;
+    PeerAddr addr{};
+    bool enabled() const { return type != ProxyType::kNone && addr.valid(); }
+};
+
 struct PeerEvent {
     PeerEventType type = PeerEventType::kError;
     int index = -1;
@@ -59,6 +69,8 @@ public:
 
     // connect 前配置：infohash / 本机 peer id（20 字节）/ 分片数。
     void configure(const Sha1Digest& info_hash, const std::string& peer_id, int piece_count);
+    // connect 前配置代理；不调用或 kNone 表示直连。必须在 connect_async 前调用。
+    void set_proxy(const ProxyConfig& proxy) { proxy_ = proxy; }
     // 做种入站：socket 已 accept 好；调用方随后用 feed_bytes() 喂入对端握手字节。
     bool adopt_socket(SOCKET sock, int64_t now_ms);
     // 把已读到的字节塞进接收缓冲（配合 adopt_socket 处理入站握手）。
@@ -124,12 +136,18 @@ private:
     void handle_extended(const char* payload, size_t len);
     void handle_ext_handshake(const char* payload, size_t len);
     void handle_pex(const char* payload, size_t len);
+    void start_proxy_handshake();
+    bool pump_proxy();
+    void finish_proxy_tunnel();
     void set_fatal(const std::string& err);
     void emit(const PeerEvent& ev) { events_.push_back(ev); }
     void emit_error(const std::string& err);
 
     SOCKET sock_ = INVALID_SOCKET;
     PeerAddr addr_{};
+    ProxyConfig proxy_{};
+    int proxy_state_ = 0;  // 0=直连/已完成，1=代理 TCP，2=SOCKS5 greeting，3=SOCKS5 connect，4=HTTP CONNECT
+    std::string proxy_buf_;
     Sha1Digest info_hash_{};
     std::string peer_id_;
     int piece_count_ = 0;

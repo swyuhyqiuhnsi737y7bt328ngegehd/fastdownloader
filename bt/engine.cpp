@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -661,6 +662,9 @@ struct BtEngine::Impl {
     SOCKET wake_recv = INVALID_SOCKET;
     SOCKET wake_send = INVALID_SOCKET;
     std::string peer_id;
+    // peer 连接代理（SOCKS5/HTTP CONNECT）；tracker_proxy 只对 http(s) 代理保留给 WinHTTP。
+    ProxyConfig peer_proxy;
+    std::string tracker_proxy;
     int next_id = 1;
     int next_peer_uid = 1;
     std::map<int, std::shared_ptr<Torrent>> torrents;
@@ -830,6 +834,53 @@ bool create_wake_pair(SOCKET* recv_sock, SOCKET* send_sock) {
 
 }  // namespace
 
+bool parse_proxy_url(const std::string& raw, ProxyConfig* out, std::string* tracker_proxy) {
+    if (out == nullptr || tracker_proxy == nullptr) return false;
+    out->type = ProxyType::kNone;
+    out->addr = PeerAddr{};
+    tracker_proxy->clear();
+    std::string url = raw;
+    size_t begin = url.find_first_not_of(" \t\r\n");
+    if (begin == std::string::npos) return false;
+    size_t end = url.find_last_not_of(" \t\r\n");
+    url = url.substr(begin, end - begin + 1);
+    size_t sep = url.find("://");
+    if (sep == std::string::npos) return false;
+    std::string scheme = url.substr(0, sep);
+    for (char& c : scheme) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    std::string rest = url.substr(sep + 3);
+    size_t at = rest.rfind('@');
+    if (at != std::string::npos) rest = rest.substr(at + 1);  // 忽略 user:pass@（暂不支持认证）
+    size_t colon = rest.rfind(':');
+    if (colon == std::string::npos) return false;
+    std::string host = rest.substr(0, colon);
+    std::string port_text = rest.substr(colon + 1);
+    if (host.empty() || port_text.empty()) return false;
+    int port = std::atoi(port_text.c_str());
+    if (port <= 0 || port > 65535) return false;
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* resolved = nullptr;
+    if (getaddrinfo(host.c_str(), nullptr, &hints, &resolved) != 0 || resolved == nullptr) {
+        return false;
+    }
+    uint32_t ip = reinterpret_cast<sockaddr_in*>(resolved->ai_addr)->sin_addr.s_addr;
+    freeaddrinfo(resolved);
+    out->addr.ip = ip;
+    out->addr.port = static_cast<uint16_t>(port);
+    if (scheme == "socks5" || scheme == "socks5h") {
+        out->type = ProxyType::kSocks5;
+        tracker_proxy->clear();  // WinHTTP 不支持 SOCKS，tracker 走直连
+    } else if (scheme == "http" || scheme == "https") {
+        out->type = ProxyType::kHttpConnect;
+        *tracker_proxy = raw;  // 保留给 tracker 的 WinHTTP 代理
+    } else {
+        return false;
+    }
+    return true;
+}
+
 BtEngine::Impl::~Impl() { shutdown(); }
 
 void BtEngine::Impl::wake() {
@@ -850,6 +901,16 @@ bool BtEngine::Impl::start(const EngineConfig& config, std::string* err) {
     if (cfg.connection_limit > kMaxEffectiveConnections) cfg.connection_limit = kMaxEffectiveConnections;
     if (cfg.download_limit < 0) cfg.download_limit = 0;
     if (cfg.upload_limit < 0) cfg.upload_limit = 0;
+    peer_proxy = ProxyConfig{};
+    tracker_proxy.clear();
+    if (!cfg.proxy.empty()) {
+        ProxyConfig parsed;
+        std::string tracker;
+        if (parse_proxy_url(cfg.proxy, &parsed, &tracker)) {
+            peer_proxy = parsed;
+            tracker_proxy = std::move(tracker);
+        }
+    }
     WSADATA wsa{};
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
         if (err != nullptr) *err = "WSAStartup failed";
@@ -1599,7 +1660,7 @@ AnnounceRequest BtEngine::Impl::make_announce_request(const Torrent& t,
     req.left = t.meta ? std::max<int64_t>(0, t.total_bytes - t.done_bytes) : 0;
     req.magnet = (t.meta == nullptr);
     req.event = event;
-    req.proxy = cfg.proxy;
+    req.proxy = tracker_proxy;
     req.num_want = 50;
     return req;
 }
@@ -1815,6 +1876,7 @@ void BtEngine::Impl::maybe_connect(Torrent& t, int64_t now, int* budget) {
         slot->peer = std::make_unique<Peer>();
         int piece_count = t.meta ? t.meta->piece_count() : 0;
         slot->peer->configure(t.hash, peer_id, piece_count);
+        slot->peer->set_proxy(peer_proxy);
         std::string cerr;
         if (!slot->peer->connect_async(it->first, now, &cerr)) {
             int fails = ++t.peer_fails[it->first];

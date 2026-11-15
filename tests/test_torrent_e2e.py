@@ -42,6 +42,7 @@ from bt_harness import (  # noqa: E402
     read_peer_message,
     write_torrent,
 )
+from proxy_harness import HttpConnectProxy, Socks5Proxy  # noqa: E402
 
 try:  # torrent_engine.py 由 Lead 维护；DLL 未构建时 import 也必须安全
     import torrent_engine
@@ -94,30 +95,32 @@ elif not _ENGINE_READY:
     _SKIP_REASON = "torrent_engine.is_available() is False (fastbt.dll not built)"
 
 
-def _make_engine(data_dir):
+def _make_engine(data_dir, proxy=""):
     """按约定 API 创建引擎（优先禁用 DHT，保证测试完全离线）；兼容直接构造。"""
     engine_cls = getattr(torrent_engine, "TorrentEngine", None)
     if engine_cls is None:
         raise RuntimeError("torrent_engine.TorrentEngine 不存在")
     problems = []
+    base = {"data_dir": data_dir}
+    if proxy:
+        base["proxy"] = proxy
     attempts = []
     getter = getattr(engine_cls, "get", None)
     if getter is not None:
         attempts.append(
             lambda: getter(
-                data_dir=data_dir, dht_enabled=False, enable_upload=True,
-                listen_port=0,
+                **base, dht_enabled=False, enable_upload=True, listen_port=0
             )
         )
-        attempts.append(lambda: getter(data_dir=data_dir, dht_enabled=False))
-        attempts.append(lambda: getter(data_dir=data_dir))
+        attempts.append(lambda: getter(**base, dht_enabled=False))
+        attempts.append(lambda: getter(**base))
     attempts.append(
         lambda: engine_cls(
-            data_dir=data_dir, dht_enabled=False, enable_upload=True, listen_port=0
+            **base, dht_enabled=False, enable_upload=True, listen_port=0
         )
     )
-    attempts.append(lambda: engine_cls(data_dir=data_dir, dht_enabled=False))
-    attempts.append(lambda: engine_cls(data_dir=data_dir))
+    attempts.append(lambda: engine_cls(**base, dht_enabled=False))
+    attempts.append(lambda: engine_cls(**base))
     for attempt in attempts:
         try:
             return attempt()
@@ -419,9 +422,18 @@ class TorrentEngineE2ETests(unittest.TestCase):
         cls._tmp = tempfile.mkdtemp(prefix="fastbt_e2e_")
         cls._engine_data = os.path.join(cls._tmp, "engine_data")
         os.makedirs(cls._engine_data, exist_ok=True)
+        proxy_kind = os.environ.get("FASTBT_TEST_PROXY", "socks5").strip().lower()
+        if proxy_kind == "http":
+            cls.proxy = HttpConnectProxy()
+            proxy_url = "http://%s:%d" % cls.proxy.address
+        else:
+            cls.proxy = Socks5Proxy()
+            proxy_url = "socks5://%s:%d" % cls.proxy.address
+        cls.proxy.start()
         try:
-            cls.eng = _make_engine(cls._engine_data)
+            cls.eng = _make_engine(cls._engine_data, proxy=proxy_url)
         except Exception as exc:
+            cls.proxy.close()
             shutil.rmtree(cls._tmp, ignore_errors=True)
             raise unittest.SkipTest("fastbt 引擎初始化失败: %r" % (exc,))
 
@@ -433,6 +445,9 @@ class TorrentEngineE2ETests(unittest.TestCase):
                 engine.shutdown()
             except Exception:
                 pass
+        proxy = getattr(cls, "proxy", None)
+        if proxy is not None:
+            proxy.close()
         shutil.rmtree(getattr(cls, "_tmp", ""), ignore_errors=True)
 
     # -- 工具 -------------------------------------------------------------- #
@@ -528,6 +543,15 @@ class TorrentEngineE2ETests(unittest.TestCase):
                                  "单文件下载未完成: " + _diag(task, seeder, tracker))
                 self._verify_output(save_dir, spec)
                 self._assert_completed_fields(task, spec)
+                self.assertGreater(
+                    self.proxy.connections,
+                    0,
+                    "peer 连接没有经过 SOCKS5 代理: %r" % (self.proxy.targets,),
+                )
+                self.assertTrue(
+                    all(port > 0 for _host, port in self.proxy.targets),
+                    "代理目标地址异常: %r" % (self.proxy.targets,),
+                )
             finally:
                 self._drop_task(task)
 

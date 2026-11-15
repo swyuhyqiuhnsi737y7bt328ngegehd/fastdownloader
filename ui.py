@@ -2243,7 +2243,8 @@ class MainWindow(QMainWindow):
             'Cookie 选"自动"时，普通下载不会读取浏览器数据，\n'
             "只有服务器返回 401/403 需要登录态时才去读取。\n"
             "BT 上传/做种默认关闭；开启后完成的 BT 任务会保持连接并上传，\n"
-            "分享率与上传速度可在任务详情里查看（端口/开关修改需重启程序）。"
+            "分享率与上传速度可在任务详情里查看（端口/开关修改需重启程序）。\n"
+            "代理同时用于 BT peer 连接（http CONNECT / socks5）；tracker 走 http(s) 代理。"
         )
         note2.setStyleSheet("color: #b8c4d0;")
         f2.addRow(note2)

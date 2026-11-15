@@ -36,6 +36,8 @@ fastdownloader 的原生 BT 下载引擎：C++17 实现，编译成 `fastbt.dll`
 - 已支持上传/做种（默认关闭，`enable_upload=1` 开启）：监听端口接收入站连接、
   unchoke + request→piece 上传、上传限速、上传速度/分享率统计；下载完成后保持连接继续做种。
   公网做种需要自行做 NAT/防火墙端口映射。
+- 已支持 peer 连接代理：`http://` 用 HTTP CONNECT，`socks5://` 用 SOCKS5（无认证）；
+  socks5 时 tracker 直连（WinHTTP 不支持 SOCKS），http(s) 代理仍同时用于 tracker。
 - v1 **不做**：MSE 加密、uTP、IPv6、BEP47 padding 文件。接口预留，后续版本补。
 - 下载数据直接写用户目录；元数据/续传状态写 `config.data_dir/bt/`。
 - 路径安全：torrent 里的 `name`/`path` 必须过滤 `..`、绝对路径、盘符、非法字符。

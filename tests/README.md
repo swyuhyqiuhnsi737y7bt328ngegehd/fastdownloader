@@ -31,9 +31,10 @@ python tests/benchmark_bt_latency.py
 | `test_ui_queue.py` | 队列并发上限、优先级插队、任务持久化与恢复、配置校验与损坏文件容错 |
 | `test_ui_smoke.py` | 主窗口/设置对话框构建、自定义请求头解析、状态映射 |
 | `bt_harness.py` | BT 测试夹具：bencode、合成 .torrent、假 HTTP tracker、假 peer（BEP10/BEP9 元数据、可注入坏分片），全部 127.0.0.1 |
+| `proxy_harness.py` | 测试用 SOCKS5 / HTTP CONNECT 代理，记录连接与目标地址，验证 BT peer 连接确实走代理 |
 | `test_fastbt_abi.py` | 原生 `fastbt.dll` 的 C ABI：ABI 版本、`fd_bt_status`/`fd_bt_config` 尺寸、init/shutdown、错误码、缓冲区语义 |
 | `test_torrent_engine.py` | `torrent_engine.py` 的 ctypes 布局与工具函数；DLL 构建后自动补跑 ABIP 对照 |
-| `test_torrent_e2e.py` | BT 端到端：单/多文件 .torrent、磁力链（BEP9 元数据）、PEX 发现新 peer、暂停/继续、坏分片重试、做种上传（假 leecher 从监听端口下载并校验）、非法种子；不需要外网 |
+| `test_torrent_e2e.py` | BT 端到端：单/多文件 .torrent、磁力链（BEP9 元数据）、PEX 发现新 peer、暂停/继续、坏分片重试、做种上传（假 leecher 从监听端口下载并校验）、peer 走 SOCKS5/HTTP 代理（`FASTBT_TEST_PROXY=http` 切换）、非法种子；不需要外网 |
 | `test_ui_torrent.py` | GUI 集成：种子任务适配层状态映射、输入识别，以及经主窗口添加种子任务到完成的端到端用例 |
 | `benchmark_bt_latency.py` | 手动 BT 吞吐基准（多进程假 seeder 模拟 WAN 延迟），回归验证调度优化；非 unittest，不自动执行 |
 
