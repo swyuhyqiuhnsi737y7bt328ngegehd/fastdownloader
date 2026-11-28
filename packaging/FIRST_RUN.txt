@@ -47,7 +47,7 @@ Fast Downloader Pro —— 首次运行说明
 
 【5】许可证
 
-  本项目采用 MIT 许可证，完整条款见同目录下的 LICENSE.txt。
+  本项目采用 GNU General Public License v3.0（GPL-3.0），完整条款见同目录下的 LICENSE.txt。
   Copyright (c) 2026 swyuhyqiuhnsi737y7bt328ngegehd
 
 

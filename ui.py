@@ -2670,7 +2670,7 @@ class MainWindow(QMainWindow):
             "▸ Playwright 浏览器降级\n▸ curl_cffi TLS 指纹模拟\n"
             "▸ 断点续传 / 暂停 / 恢复\n▸ 批量下载 / 导出导入\n"
             "▸ SHA256 校验 / 命令行模式\n\n"
-            "MIT License\nCopyright (c) 2026 swyuhyqiuhnsi737y7bt328ngegehd"
+            "GNU GPL v3.0\nCopyright (c) 2026 swyuhyqiuhnsi737y7bt328ngegehd"
         )
         QMessageBox.about(self, "关于 极速下载器 Pro", text)
 

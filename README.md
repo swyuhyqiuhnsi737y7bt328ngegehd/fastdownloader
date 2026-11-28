@@ -641,7 +641,7 @@ Get-Process | Where-Object { $_.ProcessName -match '360|QQPC|ZhuDongFangYu|MsMpE
 
 ## 📄 License
 
-本项目采用 **MIT 许可证**，完整条款见仓库根目录的 [LICENSE](LICENSE) 文件。
+本项目采用 **GNU General Public License v3.0（GPL-3.0）**，完整条款见仓库根目录的 [LICENSE](LICENSE) 文件。
 
 Copyright (c) 2026 swyuhyqiuhnsi737y7bt328ngegehd
 

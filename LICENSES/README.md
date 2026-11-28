@@ -8,3 +8,7 @@
 | `Apache-2.0-playwright.txt` | Playwright |
 | `PSF-2.0.txt` | pywin32 / Python |
 | `AGPL-3.0.txt` | Nuitka（构建期） |
+
+项目自身的 GPL-3.0 全文位于仓库根目录 `LICENSE`（PyQt5 使用同一许可证）。
+
+项目自身的 GPL-3.0 全文位于仓库根目录 `LICENSE`；PyQt5 使用同一许可证。
